@@ -19,81 +19,6 @@ jobs:
           curl -s https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
           chmod a+x ~/bin/repo
           echo "$HOME/bin" >> $GITHUB_PATH
-
-      - name: Sync OrangeFox (fast shallow)
-        run: |
-          set -e
-          mkdir -p ~/fox && cd ~/fox
-          repo init --depth=1 -u https://gitlab.com/OrangeFox/Manifest.git -b fox_16.0
-          repo sync -c --no-tags --no-clone-bundle --optimized-fetch --prune --force-sync -j$(nproc --all)
-
-      - name: Patch Decrypt.cpp for AIDL Gatekeeper AuthToken & Keystore2
-        run: |
-          python3 - << 'EOF'
-          import re
-
-          p = "/home/runner/fox/system/vold/Decrypt.cpp"
-          s = open(p).read()
-
-          s = s.replace(
-              "GKResponse gkResponse;",
-              "GKResponse gkResponse;\n\t\t\tstd::optional<HardwareAuthToken> directAidlToken;",
-              1
-          )
-          s = s.replace(
-              'gkResponse = GKResponse::ok(authToken2AidlVec(rsp.hardwareAuthToken));',
-              'directAidlToken = rsp.hardwareAuthToken;\n\t\t\t\t\tgkResponse = GKResponse::ok(authToken2AidlVec(rsp.hardwareAuthToken));',
-              1
-          )
-
-          pattern = re.compile(
-              r'if \(gkResponse\.response_code\(\) == GKResponseCode::OK\) \{.*?auto binder_result = service->addAuthToken\(authToken\);\s*\}\s*\}',
-              re.DOTALL
-          )
-          replacement = r"""if (gkResponse.response_code() == GKResponseCode::OK) {
-          				HardwareAuthToken authToken;
-          				bool hasToken = false;
-          				if (directAidlToken.has_value()) {
-          					authToken = *directAidlToken;
-          					hasToken = true;
-          				} else if (gkResponse.payload().size() >= sizeof(hw_auth_token_t)) {
-          					const hw_auth_token_t* hwAuthToken =
-          						reinterpret_cast<const hw_auth_token_t*>(gkResponse.payload().data());
-          					authToken.timestamp.milliSeconds = betoh64(hwAuthToken->timestamp);
-          					authToken.challenge = betoh64(hwAuthToken->challenge);
-          					authToken.userId = betoh64(hwAuthToken->user_id);
-          					authToken.authenticatorId = betoh64(hwAuthToken->authenticator_id);
-          					authToken.authenticatorType = static_cast<HardwareAuthenticatorType>(
-          							betoh32(hwAuthToken->authenticator_type));
-          					authToken.mac.assign(&hwAuthToken->hmac[0], &hwAuthToken->hmac[32]);
-          					hasToken = true;
-          				}
-          				if (hasToken) {
-          					AIBinder* authzAIBinder = AServiceManager_checkService("android.security.authorization");
-          					if (!authzAIBinder) authzAIBinder = AServiceManager_waitForService("android.security.authorization");
-          					::ndk::SpAIBinder binder(authzAIBinder);
-          					auto service = aidl::android::security::authorization::IKeystoreAuthorization::fromBinder(binder);
-          					if (service == nullptr) {
-          						printf("error: could not connect to keystore authorization service\n");
-          					} else {
-          						auto binder_result = service->addAuthToken(authToken);
-          						printf("addAuthToken result ok=%d, userId=%lld\n", binder_result.isOk(), (long long)authToken.userId);
-          					}
-          				}
-          			}"""
-
-          s, count = pattern.subn(replacement, s, count=1)
-          assert count == 1, f"Expected 1 replacement, got {count}"
-
-          s = s.replace(
-              "size_t keystore_result_size = optPlaintext->size();",
-              r'if (!optPlaintext.has_value() || optPlaintext->empty()) { printf("optPlaintext is empty\n"); return disk_decryption_secret_key; }' + "\n\t\t\tsize_t keystore_result_size = optPlaintext->size();",
-              1
-          )
-          open(p, "w").write(s)
-          print("Cleanly patched Decrypt.cpp!")
-          EOF
-          git -C ~/fox/system/vold diff Decrypt.cpp
           
       - name: Free Disk Space & Setup 12GB Swap
         run: |
@@ -133,7 +58,78 @@ jobs:
           mkdir -p ~/fox/device/xiaomi/aurora
           cp -a $GITHUB_WORKSPACE/. ~/fox/device/xiaomi/aurora/
           rm -rf ~/fox/device/xiaomi/aurora/.git ~/fox/device/xiaomi/aurora/.github
-      
+
+      - name: Patch Decrypt.cpp for AIDL Gatekeeper AuthToken & Keystore2
+        run: |
+          python3 - << 'EOF'
+          import re
+
+          p = "/home/runner/fox/system/vold/Decrypt.cpp"
+          s = open(p).read()
+          NL = "\\" + "n"
+
+          s = s.replace(
+              "GKResponse gkResponse;",
+              f"GKResponse gkResponse;\n\t\t\tstd::optional<HardwareAuthToken> directAidlToken;",
+              1
+          )
+          s = s.replace(
+              'gkResponse = GKResponse::ok(authToken2AidlVec(rsp.hardwareAuthToken));',
+              f'directAidlToken = rsp.hardwareAuthToken;\n\t\t\t\t\tgkResponse = GKResponse::ok(authToken2AidlVec(rsp.hardwareAuthToken));',
+              1
+          )
+
+          pattern = re.compile(
+              r'if \(gkResponse\.response_code\(\) == GKResponseCode::OK\) \{.*?auto binder_result = service->addAuthToken\(authToken\);\s*\}\s*\}',
+              re.DOTALL
+          )
+          replacement = (
+              "\t\t\tif (gkResponse.response_code() == GKResponseCode::OK) {\n"
+              "\t\t\t\tHardwareAuthToken authToken;\n"
+              "\t\t\t\tbool hasToken = false;\n"
+              "\t\t\t\tif (directAidlToken.has_value()) {\n"
+              "\t\t\t\t\tauthToken = *directAidlToken;\n"
+              "\t\t\t\t\thasToken = true;\n"
+              "\t\t\t\t} else if (gkResponse.payload().size() >= sizeof(hw_auth_token_t)) {\n"
+              "\t\t\t\t\tconst hw_auth_token_t* hwAuthToken =\n"
+              "\t\t\t\t\t\treinterpret_cast<const hw_auth_token_t*>(gkResponse.payload().data());\n"
+              "\t\t\t\t\tauthToken.timestamp.milliSeconds = betoh64(hwAuthToken->timestamp);\n"
+              "\t\t\t\t\tauthToken.challenge = betoh64(hwAuthToken->challenge);\n"
+              "\t\t\t\t\tauthToken.userId = betoh64(hwAuthToken->user_id);\n"
+              "\t\t\t\t\tauthToken.authenticatorId = betoh64(hwAuthToken->authenticator_id);\n"
+              "\t\t\t\t\tauthToken.authenticatorType = static_cast<HardwareAuthenticatorType>(\n"
+              "\t\t\t\t\t\t\tbetoh32(hwAuthToken->authenticator_type));\n"
+              "\t\t\t\t\tauthToken.mac.assign(&hwAuthToken->hmac[0], &hwAuthToken->hmac[32]);\n"
+              "\t\t\t\t\thasToken = true;\n"
+              "\t\t\t\t}\n"
+              "\t\t\t\tif (hasToken) {\n"
+              "\t\t\t\t\tAIBinder* authzAIBinder = AServiceManager_checkService(\"android.security.authorization\");\n"
+              "\t\t\t\t\tif (!authzAIBinder) authzAIBinder = AServiceManager_waitForService(\"android.security.authorization\");\n"
+              "\t\t\t\t\t::ndk::SpAIBinder binder(authzAIBinder);\n"
+              "\t\t\t\t\tauto service = aidl::android::security::authorization::IKeystoreAuthorization::fromBinder(binder);\n"
+              "\t\t\t\t\tif (service == nullptr) {\n"
+              f"\t\t\t\t\t\tprintf(\"error: could not connect to keystore authorization service{NL}\");\n"
+              "\t\t\t\t\t} else {\n"
+              "\t\t\t\t\t\tauto binder_result = service->addAuthToken(authToken);\n"
+              f"\t\t\t\t\t\tprintf(\"addAuthToken result ok=%d, userId=%lld{NL}\", binder_result.isOk(), (long long)authToken.userId);\n"
+              "\t\t\t\t\t}\n"
+              "\t\t\t\t}\n"
+              "\t\t\t}"
+          )
+
+          s, count = pattern.subn(replacement, s, count=1)
+          assert count == 1, f"Expected 1 replacement, got {count}"
+
+          s = s.replace(
+              "size_t keystore_result_size = optPlaintext->size();",
+              f'if (!optPlaintext.has_value() || optPlaintext->empty()) {{ printf("optPlaintext is empty{NL}"); return disk_decryption_secret_key; }}\n\t\t\tsize_t keystore_result_size = optPlaintext->size();',
+              1
+          )
+          open(p, "w").write(s)
+          print("Cleanly patched Decrypt.cpp!")
+          EOF
+          git -C ~/fox/system/vold diff Decrypt.cpp
+
       - name: Build
         run: |
           cd ~/fox

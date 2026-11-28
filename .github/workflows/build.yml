@@ -29,21 +29,18 @@ jobs:
 
       - name: Fix fscrypt decryption for Weaver/Keystore2
         run: |
-          echo "Contents of ~/fox/bootable:"
-          ls -la ~/fox/bootable || true
-          DEC_FILE=$(find ~/fox/bootable ~/fox/vendor -type f -iname "*decrypt*.cpp" 2>/dev/null | grep -i "fscrypt" | head -n 1)
-          if [ -z "$DEC_FILE" ]; then
-            echo "Searching all cpp files in bootable/:"
-            find ~/fox/bootable -type f -name "*.cpp" | grep -iE "fscrypt|crypto" | head -n 30
+          cd ~/fox
+          TARGET_FILE=$(grep -rnwl "Attempting to unwrap synthetic password blob" bootable/ system/ vendor/ 2>/dev/null | head -n 1)
+          echo "Found unwrapSyntheticPasswordBlob in: $TARGET_FILE"
+          if [ -z "$TARGET_FILE" ]; then
+            echo "Searching for secdis in tree:"
+            grep -rnwl "using secdis to decrypt spblob" . 2>/dev/null | head -n 10
             exit 1
           fi
-          FSCRYPT_DIR=$(dirname "$DEC_FILE")
-          REC_DIR=$(echo "$FSCRYPT_DIR" | sed 's|/crypto/fscrypt.*||')
-          echo "Found recovery repo at: $REC_DIR (fscrypt: $FSCRYPT_DIR)"
-          cd "$REC_DIR"
-          git fetch --depth=1 https://gitlab.com/OrangeFox/bootable/recovery.git fox_14.1
-          git checkout FETCH_HEAD -- crypto/fscrypt/
-          git status -s
+          REPO_DIR=$(git -C "$(dirname "$TARGET_FILE")" rev-parse --show-toplevel)
+          REL_DIR=$(realpath --relative-to="$REPO_DIR" "$(dirname "$TARGET_FILE")")
+          echo "Repo: $REPO_DIR | Subdir: $REL_DIR"
+          git -C "$REPO_DIR" log -n 3 --oneline -- "$REL_DIR"
           
       - name: Free Disk Space & Setup 12GB Swap
         run: |

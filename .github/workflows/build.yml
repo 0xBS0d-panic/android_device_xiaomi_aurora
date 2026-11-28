@@ -20,12 +20,12 @@ jobs:
           chmod a+x ~/bin/repo
           echo "$HOME/bin" >> $GITHUB_PATH
 
-      - name: Clone device tree
+      - name: Sync OrangeFox (fast shallow)
         run: |
-          rm -rf ~/fox/device/xiaomi/mondrian ~/fox/device/xiaomi/sm84xx-common
-          mkdir -p ~/fox/device/xiaomi/aurora
-          cp -a $GITHUB_WORKSPACE/. ~/fox/device/xiaomi/aurora/
-          rm -rf ~/fox/device/xiaomi/aurora/.git ~/fox/device/xiaomi/aurora/.github
+          set -e
+          mkdir -p ~/fox && cd ~/fox
+          repo init --depth=1 -u https://gitlab.com/OrangeFox/Manifest.git -b fox_16.0
+          repo sync -c --no-tags --no-clone-bundle --optimized-fetch --prune --force-sync -j$(nproc --all)
 
       - name: Fix fscrypt decryption for Weaver/Keystore2
         run: |

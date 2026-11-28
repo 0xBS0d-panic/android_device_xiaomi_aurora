@@ -30,45 +30,27 @@ jobs:
       - name: Patch Decrypt.cpp for AIDL Gatekeeper AuthToken & Keystore2
         run: |
           python3 - << 'EOF'
+          import re
+
           p = "/home/runner/fox/system/vold/Decrypt.cpp"
-          s = open(p, "r").read()
+          s = open(p).read()
 
-          # 1. Сохраняем оригинальный HardwareAuthToken напрямую от aidl_gk_device
-          old_decl = "GKResponse gkResponse;"
-          new_decl = "GKResponse gkResponse;\n\t\t\tstd::optional<HardwareAuthToken> directAidlToken;"
-          assert old_decl in s, "gkResponse decl not found"
-          s = s.replace(old_decl, new_decl, 1)
+          s = s.replace(
+              "GKResponse gkResponse;",
+              "GKResponse gkResponse;\n\t\t\tstd::optional<HardwareAuthToken> directAidlToken;",
+              1
+          )
+          s = s.replace(
+              'gkResponse = GKResponse::ok(authToken2AidlVec(rsp.hardwareAuthToken));',
+              'directAidlToken = rsp.hardwareAuthToken;\n\t\t\t\t\tgkResponse = GKResponse::ok(authToken2AidlVec(rsp.hardwareAuthToken));',
+              1
+          )
 
-          old_ok = 'printf("GateKeeper status ok\\n");\n\t\t\t\t\tgkResponse = GKResponse::ok(authToken2AidlVec(rsp.hardwareAuthToken));'
-          new_ok = 'printf("GateKeeper status ok\\n");\n\t\t\t\t\tdirectAidlToken = rsp.hardwareAuthToken;\n\t\t\t\t\tgkResponse = GKResponse::ok(authToken2AidlVec(rsp.hardwareAuthToken));'
-          assert old_ok in s, "GateKeeper status ok block not found"
-          s = s.replace(old_ok, new_ok, 1)
-
-          # 2. Передаем directAidlToken в addAuthToken без порчи endianness и с проверкой NULL
-          old_auth = """\t\t\tif (gkResponse.response_code() == GKResponseCode::OK) {
-          \t\t\t\tif (gkResponse.payload().size() != 0) {
-          \t\t\t\t\tconst hw_auth_token_t* hwAuthToken =
-          \t\t\t\t\t\treinterpret_cast<const hw_auth_token_t*>(gkResponse.payload().data());
-          \t\t\t\t\tHardwareAuthToken authToken;
-          \t\t\t\t\tauthToken.timestamp.milliSeconds = betoh64(hwAuthToken->timestamp);
-          \t\t\t\t\tauthToken.challenge = hwAuthToken->challenge;
-          \t\t\t\t\tauthToken.userId = hwAuthToken->user_id;
-          \t\t\t\t\tauthToken.authenticatorId = hwAuthToken->authenticator_id;
-          \t\t\t\t\tauthToken.authenticatorType = static_cast<HardwareAuthenticatorType>(
-          \t\t\t\t\t\t\tbetoh32(hwAuthToken->authenticator_type));
-          \t\t\t\t\tauthToken.mac.assign(&hwAuthToken->hmac[0], &hwAuthToken->hmac[32]);
-          \t\t\t\t\tAIBinder* authzAIBinder = AServiceManager_waitForService("android.security.authorization");
-          \t\t\t\t\t::ndk::SpAIBinder binder(authzAIBinder);
-          \t\t\t\t\tauto service = aidl::android::security::authorization::IKeystoreAuthorization::fromBinder(binder);
-          \t\t\t\t\tif (service == NULL) {
-          \t\t\t\t\t\tprintf("error: could not connect to keystore service\\n");
-          \t\t\t\t\t\tALOGE("error: could not connect to keystore service\\n");
-          \t\t\t\t\t}
-          \t\t\t\t\tauto binder_result = service->addAuthToken(authToken);
-          \t\t\t\t}
-          \t\t\t}"""
-
-          new_auth = """\t\t\tif (gkResponse.response_code() == GKResponseCode::OK) {
+          pattern = re.compile(
+              r'if \(gkResponse\.response_code\(\) == GKResponseCode::OK\) \{.*?auto binder_result = service->addAuthToken\(authToken\);\s*\}\s*\}',
+              re.DOTALL
+          )
+          replacement = """if (gkResponse.response_code() == GKResponseCode::OK) {
           \t\t\t\tHardwareAuthToken authToken;
           \t\t\t\tbool hasToken = false;
           \t\t\t\tif (directAidlToken.has_value()) {
@@ -100,17 +82,16 @@ jobs:
           \t\t\t\t}
           \t\t\t}"""
 
-          assert old_auth in s, "auth block not found"
-          s = s.replace(old_auth, new_auth, 1)
+          s, count = pattern.subn(replacement, s, count=1)
+          assert count == 1, f"Expected 1 replacement, got {count}"
 
-          # 3. Защита от краша при пустом optPlaintext
-          old_opt = "size_t keystore_result_size = optPlaintext->size();"
-          new_opt = 'if (!optPlaintext.has_value() || optPlaintext->empty()) { printf("optPlaintext is empty\\n"); return disk_decryption_secret_key; }\n\t\t\tsize_t keystore_result_size = optPlaintext->size();'
-          assert old_opt in s, "optPlaintext block not found"
-          s = s.replace(old_opt, new_opt, 1)
-
+          s = s.replace(
+              "size_t keystore_result_size = optPlaintext->size();",
+              'if (!optPlaintext.has_value() || optPlaintext->empty()) { printf("optPlaintext is empty\\n"); return disk_decryption_secret_key; }\n\t\t\tsize_t keystore_result_size = optPlaintext->size();',
+              1
+          )
           open(p, "w").write(s)
-          print("Successfully patched Decrypt.cpp!")
+          print("Cleanly patched Decrypt.cpp!")
           EOF
           git -C ~/fox/system/vold diff Decrypt.cpp
           

@@ -29,7 +29,9 @@ jobs:
 
       - name: Fix fscrypt decryption for Weaver/Keystore2
         run: |
-          cd ~/fox/bootable/recovery
+          REC_DIR=$(find ~/fox/bootable -maxdepth 4 -path "*/crypto/fscrypt/Decrypt.cpp" -printf "%h\n" | sed 's|/crypto/fscrypt||' | head -n 1)
+          echo "Found recovery repo at: $REC_DIR"
+          cd "$REC_DIR"
           REMOTE=$(git remote | head -n 1)
           git fetch --depth=1 "$REMOTE" fox_14.1
           git checkout FETCH_HEAD -- crypto/fscrypt/

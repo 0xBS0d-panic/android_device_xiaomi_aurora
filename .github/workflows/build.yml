@@ -29,18 +29,12 @@ jobs:
 
       - name: Fix fscrypt decryption for Weaver/Keystore2
         run: |
-          cd ~/fox
-          TARGET_FILE=$(grep -rnwl "Attempting to unwrap synthetic password blob" bootable/ system/ vendor/ 2>/dev/null | head -n 1)
-          echo "Found unwrapSyntheticPasswordBlob in: $TARGET_FILE"
-          if [ -z "$TARGET_FILE" ]; then
-            echo "Searching for secdis in tree:"
-            grep -rnwl "using secdis to decrypt spblob" . 2>/dev/null | head -n 10
-            exit 1
-          fi
-          REPO_DIR=$(git -C "$(dirname "$TARGET_FILE")" rev-parse --show-toplevel)
-          REL_DIR=$(realpath --relative-to="$REPO_DIR" "$(dirname "$TARGET_FILE")")
-          echo "Repo: $REPO_DIR | Subdir: $REL_DIR"
-          git -C "$REPO_DIR" log -n 3 --oneline -- "$REL_DIR"
+          cd ~/fox/system/vold
+          git fetch --depth=1 https://gitlab.com/OrangeFox/platform/system/vold.git fox_14.1
+          echo "=== Diff in Decrypt.cpp around unwrapSyntheticPasswordBlob ==="
+          git diff HEAD FETCH_HEAD -- Decrypt.cpp | grep -C 15 "unwrapSyntheticPasswordBlob" || true
+          git checkout FETCH_HEAD -- Decrypt.cpp Decrypt.h Keystore2.cpp Keystore2.h 2>/dev/null || git checkout FETCH_HEAD -- Decrypt.cpp Decrypt.h
+          git status -s
           
       - name: Free Disk Space & Setup 12GB Swap
         run: |

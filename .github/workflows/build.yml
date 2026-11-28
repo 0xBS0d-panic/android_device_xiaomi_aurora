@@ -123,7 +123,7 @@ jobs:
               "\t\t\t}"
           )
 
-          s, count = pattern.subn(replacement, s, count=1)
+          s, count = pattern.subn(lambda m: replacement, s, count=1)
           assert count == 1, f"Expected 1 replacement, got {count}"
 
           s = s.replace(

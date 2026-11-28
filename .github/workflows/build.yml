@@ -19,7 +19,12 @@ jobs:
           curl -s https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
           chmod a+x ~/bin/repo
           echo "$HOME/bin" >> $GITHUB_PATH
-          
+
+      - name: Setup Git
+        run: |
+          git config --global user.name "Builder"
+          git config --global user.email "builder@example.com"
+
       - name: Free Disk Space & Setup 12GB Swap
         run: |
           df -h / /mnt
@@ -43,9 +48,10 @@ jobs:
 
       - name: Sync OrangeFox (fast shallow)
         run: |
+          set -e
           mkdir -p ~/fox && cd ~/fox
           repo init --depth=1 -u https://gitlab.com/OrangeFox/Manifest.git -b fox_16.0
-          repo sync -c --no-tags --no-clone-bundle --force-sync -j$(nproc --all)
+          repo sync -c --no-tags --no-clone-bundle --optimized-fetch --prune --force-sync -j$(nproc --all)
 
       - name: Fix CrashRecovery APEX classpath in fox_16.0
         run: |
@@ -70,12 +76,12 @@ jobs:
 
           s = s.replace(
               "GKResponse gkResponse;",
-              f"GKResponse gkResponse;\n\t\t\tstd::optional<HardwareAuthToken> directAidlToken;",
+              "GKResponse gkResponse;\n\t\t\tstd::optional<HardwareAuthToken> directAidlToken;",
               1
           )
           s = s.replace(
               'gkResponse = GKResponse::ok(authToken2AidlVec(rsp.hardwareAuthToken));',
-              f'directAidlToken = rsp.hardwareAuthToken;\n\t\t\t\t\tgkResponse = GKResponse::ok(authToken2AidlVec(rsp.hardwareAuthToken));',
+              'directAidlToken = rsp.hardwareAuthToken;\n\t\t\t\t\tgkResponse = GKResponse::ok(authToken2AidlVec(rsp.hardwareAuthToken));',
               1
           )
 
@@ -160,6 +166,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: OrangeFox-aurora-bin
+          if-no-files-found: ignore
           path: |
             ~/fox/out/target/product/aurora/recovery/root/system/bin/recovery
             ~/fox/out/target/product/aurora/recovery/root/system/lib64/*.so
+            ~/fox/out/target/product/aurora/recovery/root/vendor/lib64/*.so

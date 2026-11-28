@@ -30,7 +30,11 @@ jobs:
       - name: Fix fscrypt decryption for Weaver/Keystore2
         run: |
           cd ~/fox/system/vold
-          git fetch --depth=1 https://gitlab.com/OrangeFox/platform/system/vold.git fox_14.1
+          REMOTE_URL=$(git remote get-url $(git remote | head -n 1))
+          echo "Using remote: $REMOTE_URL"
+          TARGET_REF=$(git ls-remote --heads "$REMOTE_URL" | awk '{print $2}' | grep -E 'refs/heads/(fox_14\.1|fox_15\.1|twrp-14\.1|twrp-15\.1)' | head -n 1)
+          echo "Found target branch: $TARGET_REF"
+          git fetch --depth=1 "$REMOTE_URL" "$TARGET_REF"
           echo "=== Diff in Decrypt.cpp around unwrapSyntheticPasswordBlob ==="
           git diff HEAD FETCH_HEAD -- Decrypt.cpp | grep -C 15 "unwrapSyntheticPasswordBlob" || true
           git checkout FETCH_HEAD -- Decrypt.cpp Decrypt.h Keystore2.cpp Keystore2.h 2>/dev/null || git checkout FETCH_HEAD -- Decrypt.cpp Decrypt.h
